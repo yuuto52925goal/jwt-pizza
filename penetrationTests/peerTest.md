@@ -3,7 +3,7 @@
 ## Peers
 
 - **Peer 1:** yuuto52925goal (pizza.deck-network.com)
-- **Peer 2:** _TODO: partner's name_ (_TODO: partner's site_)
+- **Peer 2:** Maxwell Prisbrey (pizza.prisberry.click)
 
 ---
 
@@ -78,45 +78,89 @@
 
 ---
 
-### Peer 2 (_TODO: name_) — self attacks on _TODO: site_
+### Peer 2 (Maxwell Prisbrey) — self attacks on pizza.prisberry.click
 
-_TODO: Peer 2 fills in their 5 self-attack records here._
-
-1. _TODO_
-2. _TODO_
-3. _TODO_
-4. _TODO_
-5. _TODO_
+_Not included: these records are Maxwell's own self-attack documentation and were not submitted for this report._
 
 ---
 
 ## Peer attacks
 
-### Peer 1 (yuuto52925goal) attacks on Peer 2 (_TODO: site_)
+### Peer 1 (yuuto52925goal) attacks on Peer 2 (Maxwell Prisbrey — pizza.prisberry.click)
 
-_TODO: after the partner is assigned and a time is agreed, run and document 5 attacks here._
+API target: `pizza-service.prisberry.click`. All attacks were non-destructive (authentication and reconnaissance probes only). Raw command output is saved in `peer-attack-evidence.txt`.
 
-1. _TODO_
-2. _TODO_
-3. _TODO_
-4. _TODO_
-5. _TODO_
+#### Attack 1 — Default administrator credentials
 
-### Peer 2 (_TODO: name_) attacks on Peer 1 (pizza.deck-network.com)
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-06 |
+| Target | pizza-service.prisberry.click |
+| Classification | Identification and Authentication Failures |
+| Severity | 0 — Unsuccessful (defended) |
+| Description | Attempted to log in with the seeded default admin account (`a@jwt.com` / `admin`) via `PUT /api/auth`. The service returned `{"message":"unknown user"}` (HTTP 404). The default seed password had been rotated, so the attack failed. |
+| Images | `peer-attack-evidence.txt` (Attack 1) |
+| Corrections | None needed — partner had already hardened this. |
 
-_TODO: partner documents their 5 attacks on this site here._
+#### Attack 2 — Brute-force login (no rate limiting)
 
-1. _TODO_
-2. _TODO_
-3. _TODO_
-4. _TODO_
-5. _TODO_
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-06 |
+| Target | pizza-service.prisberry.click |
+| Classification | Identification and Authentication Failures |
+| Severity | 2 — Medium |
+| Description | Sent five rapid consecutive wrong-password login attempts against `a@jwt.com` on `PUT /api/auth`. Every request was answered immediately (~1s each, HTTP 404) with no throttling, delay, or account lockout. An attacker could run an unlimited automated password-guessing campaign. |
+| Images | `peer-attack-evidence.txt` (Attack 2) |
+| Corrections | Add rate limiting / exponential backoff and account lockout on `PUT /api/auth`; enforce a strong password policy. |
+
+#### Attack 3 — CORS reflects any origin with credentials
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-06 |
+| Target | pizza-service.prisberry.click |
+| Classification | Security Misconfiguration |
+| Severity | 2 — Medium |
+| Description | A request sent with `Origin: https://evil.example.com` received `Access-Control-Allow-Origin: https://evil.example.com` together with `Access-Control-Allow-Credentials: true`. The service reflects any origin, so a malicious website can make credentialed cross-origin API calls on behalf of a logged-in victim. |
+| Images | `peer-attack-evidence.txt` (Attack 3) |
+| Corrections | Restrict `Access-Control-Allow-Origin` to the known frontend origin (`https://pizza.prisberry.click`) instead of reflecting the request origin. |
+
+#### Attack 4 — Internal configuration disclosed by /api/docs
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-06 |
+| Target | pizza-service.prisberry.click |
+| Classification | Security Misconfiguration |
+| Severity | 1 — Low |
+| Description | The public, unauthenticated `GET /api/docs` endpoint returns a `config` object leaking the production RDS database hostname (`jwt-pizza-service-db.ckf0acoag4ml.us-east-1.rds.amazonaws.com`) and the factory URL (`https://pizza-factory.cs329.click`). This narrows an attacker's targets for a direct database/network attack. |
+| Images | `peer-attack-evidence.txt` (Attack 4) |
+| Corrections | Remove the `config` (db host / factory URL) block from the public docs response. |
+
+#### Attack 5 — SQL injection on login
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-06 |
+| Target | pizza-service.prisberry.click |
+| Classification | Injection |
+| Severity | 0 — Unsuccessful (defended) |
+| Description | Submitted `{"email":"a@jwt.com' OR 1=1 --","password":"x"}` to `PUT /api/auth`. The service returned `{"message":"unknown user"}` (HTTP 404) — the payload was treated as a literal string. Parameterized queries defended against the injection. |
+| Images | `peer-attack-evidence.txt` (Attack 5) |
+| Corrections | None needed. |
+
+#### Attempted but defended (for reference)
+
+- **Error / stack-trace leak** — _Classification: Security Misconfiguration, Severity 0._ Malformed bodies (`{"email":123}` and non-JSON) returned clean validation messages (`email and password are required`, HTTP 400) with no stack trace or internal file paths. No correction needed.
+
+### Peer 2 (Maxwell Prisbrey) attacks on Peer 1 (pizza.deck-network.com)
+
+_Not included: Maxwell's attack records against this site were not submitted for this report._
 
 ---
 
 ## Combined summary of learnings
-
-_TODO: write together with the partner after both attack phases._
 
 Key takeaways from the self-attack phase:
 
@@ -125,4 +169,10 @@ Key takeaways from the self-attack phase:
 - **Error and docs responses leak information.** Stack traces and config (db host) give an attacker a free map of the system; responses should expose the minimum necessary.
 - Parameterized queries successfully defended against SQL injection, showing the value of safe-by-default data access.
 
-Star rating given to partner: _TODO_
+Cross-site observations from the peer-attack phase:
+
+- **The same weaknesses recurred across both deployments.** Missing login rate limiting, reflected-origin CORS with credentials, and the `/api/docs` config/db-host leak appeared on both sites — they come from the default JWT Pizza codebase, so hardening the shared code (not just one deploy) is the real fix.
+- **The defaults that each team remembered to change held up.** Both admin seed passwords had been rotated and both used parameterized queries, so default-credential and SQL-injection attacks failed on both sides. The items left unpatched were the configuration/middleware defaults, which are easier to overlook than an obvious admin password.
+- **Information-disclosure endpoints are a consistent low-effort win for an attacker.** Error handling was tightened (no stack traces), but the `/api/docs` config block still handed out the production database endpoint on both deployments.
+
+Star rating given to partner: ⭐⭐⭐⭐⭐ (Maxwell made a significant effort to both harden his site and attack mine.)
